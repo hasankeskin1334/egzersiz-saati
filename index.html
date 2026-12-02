@@ -134,73 +134,79 @@ function setRing(frac, color) {
   if (frac !== null) { clock.ring.setAttribute('stroke-dasharray', (RING_LEN * frac) + ' ' + RING_LEN); clock.ring.setAttribute('stroke', color); }
 }
 
-/* ---------- Ses: sadece Web Audio (bip). Konusma yok, mikrofon yok => ses kesilmez ---------- */
-/* sessiz dongu: uygulama arka plana gecince/ekran kilitlenince sayaci ve sesi canli tutar */
-const keepAudio = new Audio(); keepAudio.loop = true; keepAudio.setAttribute('playsinline', '');
-(function () {
-  const n = 8000, b = new Uint8Array(44 + n), dv = new DataView(b.buffer), w = (o, t) => [...t].forEach((c, i) => b[o + i] = c.charCodeAt(0));
-  w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-  dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
-  b.fill(128, 44); keepAudio.src = URL.createObjectURL(new Blob([b], {type: 'audio/wav'}));
-})();
-let soundOn = true, ac = null, lastRebuild = 0;
-function buildAudio() {
-  try { if (ac) ac.close().catch(() => {}); } catch (e) {}
-  ac = new (window.AudioContext || window.webkitAudioContext)();
-  const me = ac;
-  // alarm/arama gibi kesintilerden sonra kendiliginden geri donmeyi dene
-  me.onstatechange = () => { if (ac === me && me.state !== 'running' && me.state !== 'closed') me.resume().catch(() => {}); };
-  // sessiz surekli osilator: ses oturumunu canli tutar
-  const o = me.createOscillator(), g = me.createGain();
-  g.gain.value = 0.00001; o.connect(g); g.connect(me.destination); o.start();
-  lastRebuild = Date.now();
-}
-function ensureAudio(gesture) {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} // muzikle birlikte calsin
-  try {
-    if (!ac || ac.state === 'closed') buildAudio();
-    if (ac.state !== 'running') {
-      ac.resume().catch(() => {});
-      // dokunusla geri getirme: resume islemezse (alarm sonrasi 'interrupted') sesi bastan kur
-      if (gesture) {
-        const c = ac;
-        setTimeout(() => {
-          if (ac === c && c.state !== 'running' && Date.now() - lastRebuild > 1200) { buildAudio(); ac.resume().catch(() => {}); }
-        }, 350);
-      }
-    }
-  } catch (e) {}
-}
-function beep(freq, dur, vol, type) {
-  if (!soundOn) return;
-  ensureAudio(false);
-  try {
-    const t = ac.currentTime + 0.02, o = ac.createOscillator(), g = ac.createGain();
-    o.type = type || 'sine'; o.frequency.value = freq;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol || 0.6, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur + 0.05);
-  } catch (e) {}
-}
-['touchstart', 'touchend', 'pointerdown', 'click'].forEach(ev => document.addEventListener(ev, () => ensureAudio(true), {passive: true}));
-['focus', 'pageshow'].forEach(ev => window.addEventListener(ev, () => ensureAudio(false)));
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    ensureAudio(false); keepAwake();
-    if (run && !paused && keepAudio.paused) keepAudio.play().catch(() => {});
+/* ---------- Ses ----------
+   Antrenmanin TUM bipleri baslarken tek bir ses dosyasi olarak uretilir ve <audio> ile calinir.
+   Boylece uygulama arka plana gecse, ekran degisse ya da kilitlense bile sesler calmaya devam eder. */
+const track = new Audio(); track.setAttribute('playsinline', ''); track.preload = 'auto';
+let soundOn = true, trackUrl = null;
+const SR = 8000;
+const NOTES = [523, 587, 659, 698, 784, 880, 988, 1047, 1175, 1319]; // her set farkli nota
+function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} } // muzikle birlikte calsin
+function ensureAudio() { setSession(); }
+
+function addTone(d, ev) {
+  const off = 44, s0 = Math.floor(ev.t * SR), len = Math.floor(ev.dur * SR), vol = ev.vol || 0.85;
+  for (let i = 0; i < len; i++) {
+    const idx = off + s0 + i; if (idx >= d.length) break;
+    const tt = i / SR, ph = 2 * Math.PI * ev.f * tt;
+    const w = ev.type === 'triangle' ? (2 / Math.PI) * Math.asin(Math.sin(ph)) : Math.sin(ph);
+    const env = (tt < 0.008 ? tt / 0.008 : 1) * (i > len * 0.6 ? (len - i) / (len * 0.4) : 1);
+    d[idx] = Math.max(0, Math.min(255, d[idx] + Math.round(127 * vol * env * w)));
   }
-});
+}
+function buildEvents() {
+  const ev = [{t: 0, f: 1200, dur: 0.4}]; let t = 0;
+  segs.forEach((g, i) => {
+    const end = t + g.dur, next = segs[i + 1];
+    for (let k = 3; k >= 1; k--) { const tt = end - k; if (tt > t) ev.push(g.type === 'work' ? {t: tt, f: 880, dur: 0.14} : {t: tt, f: 520, dur: 0.22, vol: 0.95, type: 'triangle'}); }
+    if (!next) { ev.push({t: end, f: 1200, dur: 0.4}, {t: end + 0.45, f: 1500, dur: 0.4}, {t: end + 0.9, f: 1800, dur: 0.7}); }
+    else if (g.type === 'work') ev.push({t: end, f: 1200, dur: 0.6});                         // egzersiz bitti: uzun bip
+    else if (next.type === 'work') {                                                          // mola bitti: yeni setin notasi
+      const n = NOTES[(next.s - 1) % NOTES.length];
+      ev.push({t: end, f: n, dur: 0.22}, {t: end + 0.3, f: n, dur: 0.22});
+      if (next.s === 1) ev.push({t: end + 0.6, f: n * 1.5, dur: 0.3});
+    }
+    t = end;
+  });
+  return {ev, total: t};
+}
+function buildTrack(totalSec, ev) {
+  const n = Math.ceil((totalSec + 3) * SR), d = new Uint8Array(44 + n), dv = new DataView(d.buffer);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) d[o + i] = t.charCodeAt(i); };
+  w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, SR, true); dv.setUint32(28, SR, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
+  d.fill(128, 44);
+  ev.forEach(e => addTone(d, e));
+  if (trackUrl) URL.revokeObjectURL(trackUrl);
+  trackUrl = URL.createObjectURL(new Blob([d], {type: 'audio/wav'}));
+  track.src = trackUrl;
+}
+function resumeTrack() { // kesintiden (alarm, arama) sonra kaldigi yerden devam
+  if (!run || paused || !track.paused || track.ended) return;
+  try { track.currentTime = Math.min(elapsed() / 1000, total); } catch (e) {}
+  track.play().catch(() => {});
+}
+['touchstart', 'touchend', 'pointerdown', 'click'].forEach(ev => document.addEventListener(ev, resumeTrack, {passive: true}));
+['focus', 'pageshow'].forEach(ev => window.addEventListener(ev, resumeTrack));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { setSession(); keepAwake(); resumeTrack(); } });
+track.addEventListener('pause', () => {}); // sistem keserse arayuz uyari gosterir
 setInterval(() => {
-  if (ac && ac.state !== 'running') ensureAudio(false);
-  $('audioWarn').style.display = (soundOn && run && !paused && ac && ac.state !== 'running') ? 'block' : 'none';
-}, 1000);
+  $('audioWarn').style.display = (soundOn && run && !paused && track.paused && !track.ended) ? 'block' : 'none';
+}, 500);
+
+// Kulaklik tusu / kilit ekrani oynat-duraklat dugmesi ile duraklat ve devam
+try {
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({title: 'Egzersiz saati'});
+    navigator.mediaSession.setActionHandler('pause', () => { if (run && !paused) $('startBtn').click(); });
+    navigator.mediaSession.setActionHandler('play', () => { if (run && paused) $('startBtn').click(); });
+  }
+} catch (e) {}
 
 $('soundBtn').onclick = () => {
-  soundOn = !soundOn;
+  soundOn = !soundOn; track.muted = !soundOn;
   $('soundBtn').textContent = soundOn ? 'Ses: açık' : 'Ses: kapalı';
   $('soundBtn').className = soundOn ? 'go' : '';
-  if (soundOn) beep(880, 0.15);
 };
 
 /* ---------- Konusma: varsayilan KAPALI (bip sesli); acilirsa kadin sesiyle ---------- */
@@ -257,14 +263,15 @@ document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
 /* ---------- Program: hareketler x setler ---------- */
 let doneSets = 0;
 function setDone(n) { doneSets = n; $('doneNow').textContent = n; }
-let segs = [], si = 0, run = false, paused = false, pausedLeftMs = 0, pausedElapsed = 0, segEnd = 0, lastShown = -1, t0 = 0;
+let segs = [], starts = [], total = 0, si = -1, run = false, paused = false, baseMs = 0, runStart = 0, lastShown = -1;
+function elapsed() { return paused ? baseMs : baseMs + (Date.now() - runStart); }
 
 function buildSegs() {
   const out = [];
   for (let m = 1; m <= cfg.moves; m++) {
     for (let s = 1; s <= cfg.sets; s++) {
-      out.push({type: 'work', dur: cfg.work, m, s});
       const lastSet = s === cfg.sets, lastMove = m === cfg.moves;
+      out.push({type: 'work', dur: cfg.work, m, s, lastSet});
       if (lastSet && lastMove) break;
       if (lastSet) out.push({type: 'moveRest', dur: cfg.moveRest, m, s});
       else out.push({type: 'rest', dur: cfg.rest, m, s});
@@ -272,18 +279,16 @@ function buildSegs() {
   }
   return out;
 }
-function totalSeconds() { return buildSegs().reduce((a, g) => a + g.dur, 0); }
 
-
-function applySeg() {
-  const g = segs[si];
-  segEnd = Date.now() + g.dur * 1000; lastShown = -1;
+function enterSeg(g, fresh) {
   const cd = $('cd'); cd.className = g.type === 'work' ? '' : 'rest';
-  const nextMove = g.type === 'moveRest' ? g.m + 1 : g.m;
-  $('moveNow').textContent = nextMove;
+  $('moveNow').textContent = g.type === 'moveRest' ? g.m + 1 : g.m;
   if (g.type === 'work') { $('phase').textContent = 'Egzersiz'; $('setNow').textContent = g.s; }
   else if (g.type === 'rest') { $('phase').textContent = 'Mola'; }
   else { $('phase').textContent = 'Hareket arası — sonraki hareket'; $('setNow').textContent = 0; }
+  let d = 0; for (let j = 0; j < si; j++) if (segs[j].lastSet) d++;
+  setDone(d);
+  if (fresh) setTimeout(() => announce(g), 700);
 }
 function showIdle() {
   $('cd').className = ''; $('cd').textContent = cfg.work; $('phase').textContent = 'Hazır';
@@ -291,9 +296,7 @@ function showIdle() {
   $('timer').textContent = '00:00';
 }
 function setEndFromRemaining() {
-  let remain = (paused ? pausedLeftMs : Math.max(0, segEnd - Date.now())) / 1000;
-  for (let i = si + 1; i < segs.length; i++) remain += segs[i].dur;
-  const e = new Date(Date.now() + remain * 1000);
+  const e = new Date(Date.now() + Math.max(0, total - elapsed() / 1000) * 1000);
   $('endLbl').textContent = 'Planlanan bitiş';
   $('endTime').textContent = pad(e.getHours()) + ':' + pad(e.getMinutes()) + ':' + pad(e.getSeconds());
 }
@@ -306,67 +309,58 @@ function setBtn() {
   else { b.textContent = 'Devam'; b.className = 'go'; }
 }
 $('startBtn').onclick = () => {
-  ensureAudio(true); keepAwake();
+  setSession(); keepAwake();
   if (!run) {
-    segs = buildSegs(); si = 0; run = true; paused = false; t0 = Date.now(); setDone(0);
-    applySeg(); setEndFromRemaining(); beep(1200, 0.4); keepAudio.play().catch(() => {}); setTimeout(() => announce(segs[0]), 700);
+    segs = buildSegs(); starts = []; let t = 0; segs.forEach(g => { starts.push(t); t += g.dur; });
+    const b = buildEvents(); total = b.total; buildTrack(total, b.ev);
+    track.muted = !soundOn; track.currentTime = 0; track.play().catch(() => {});
+    run = true; paused = false; baseMs = 0; runStart = Date.now(); si = -1; lastShown = -1; setDone(0);
+    setEndFromRemaining();
   } else if (!paused) {
-    paused = true; pausedLeftMs = Math.max(0, segEnd - Date.now()); pausedElapsed = Date.now() - t0;
-    beep(500, 0.2); keepAudio.pause();
+    baseMs = elapsed(); paused = true; track.pause();
     $('endLbl').textContent = 'Duraklatıldı'; $('endTime').textContent = '--:--';
   } else {
-    paused = false; segEnd = Date.now() + pausedLeftMs; t0 = Date.now() - pausedElapsed; lastShown = -1;
-    beep(900, 0.2); keepAudio.play().catch(() => {}); setEndFromRemaining();
+    paused = false; runStart = Date.now(); lastShown = -1;
+    try { track.currentTime = baseMs / 1000; } catch (e) {}
+    track.play().catch(() => {}); setEndFromRemaining();
   }
-  setBtn();
+  setBtn(); logic();
 };
 $('resetBtn').onclick = () => {
-  run = false; paused = false; setBtn(); showIdle(); setDone(0); clearEnd(); keepAudio.pause(); try { speechSynthesis.cancel(); } catch (e) {}
+  run = false; paused = false; si = -1; setBtn(); showIdle(); setDone(0); clearEnd(); track.pause();
+  try { speechSynthesis.cancel(); } catch (e) {}
 };
 
-const NOTES = [523, 587, 659, 698, 784, 880, 988, 1047, 1175, 1319]; // her set farkli nota
 function announce(g) {
   if (g.type === 'work') speak(g.s === 1 ? 'Hareket ' + g.m + '. Set 1' : 'Set ' + g.s);
   else if (g.type === 'moveRest') speak('Hareket arası dinlenme');
   else speak('Mola');
 }
-function startTone(g) {
-  if (g.type === 'work') { const n = NOTES[(g.s - 1) % NOTES.length]; beep(n, 0.22); setTimeout(() => beep(n, 0.22), 300); if (g.s === 1) setTimeout(() => beep(n * 1.5, 0.3), 600); }
-  else { beep(400, 0.3, 0.5, 'triangle'); }
+function finish() {
+  run = false; si = -1; setRing(null); setDone(cfg.moves);
+  $('cd').className = ''; $('cd').textContent = 'Bitti'; $('phase').textContent = 'Egzersiz bitti';
+  setBtn(); setTimeout(() => speak('Egzersiz bitti'), 1700); // bitis bipleri ses dosyasinda zaten var
 }
 function logic() {
-  const now = Date.now();
-  if (run && !paused) {
-    const g = segs[si], leftMs = Math.max(0, segEnd - now), left = Math.ceil(leftMs / 1000);
-    const warn = left <= 3 && left >= 1;
-    setRing(leftMs / (g.dur * 1000), g.type === 'work' ? (warn ? '#ff3d6e' : '#19f0a0') : (warn ? '#ffc21a' : '#35b6ff'));
-    if (left !== lastShown) {
-      lastShown = left; $('cd').textContent = left;
-      $('cd').className = ((g.type === 'work' ? '' : 'rest') + (warn ? (g.type === 'work' ? ' warn' : ' warnRest') : '')).trim();
-      if (warn) { if (g.type === 'work') beep(880, 0.14); else beep(520, 0.22, 0.7, 'triangle'); } // egzersiz: kirmizi + ince bip, mola: sari + kalin bip
-    }
-    $('timer').textContent = fmt(now - t0);
-    if (now >= segEnd) {
-      if (g.type === 'work' && g.s === cfg.sets) setDone(g.m); // tum setler bitti: 1 set yapildi
-      if (si >= segs.length - 1) {
-        run = false; setRing(null);
-        $('cd').className = ''; $('cd').textContent = 'Bitti'; $('phase').textContent = 'Egzersiz bitti';
-        setBtn();
-        keepAudio.pause();
-        beep(1200, 0.4); setTimeout(() => beep(1500, 0.4), 450); setTimeout(() => beep(1800, 0.7), 900); setTimeout(() => speak('Egzersiz bitti'), 1700);
-      } else {
-        const ended = g.type;
-        si++; applySeg();
-        if (ended === 'work') beep(1200, 0.6);      // egzersiz bitti: uzun bip
-        else startTone(segs[si]);                    // mola bitti: yeni setin notasi
-        const nx = segs[si]; setTimeout(() => announce(nx), 700);
-      }
-    }
+  if (!run || paused) return;
+  const el = elapsed() / 1000;
+  if (el >= total) { finish(); return; }
+  let i = si < 0 ? 0 : si;
+  while (i < segs.length - 1 && el >= starts[i] + segs[i].dur) i++;
+  if (i !== si) { si = i; lastShown = -1; enterSeg(segs[i], el - starts[i] < 1.5); }
+  const g = segs[si], leftSec = starts[si] + g.dur - el, left = Math.ceil(leftSec), warn = left <= 3 && left >= 1;
+  setRing(leftSec / g.dur, g.type === 'work' ? (warn ? '#ff3d6e' : '#19f0a0') : (warn ? '#ffc21a' : '#35b6ff'));
+  if (left !== lastShown) {
+    lastShown = left; $('cd').textContent = left;
+    $('cd').className = ((g.type === 'work' ? '' : 'rest') + (warn ? (g.type === 'work' ? ' warn' : ' warnRest') : '')).trim();
   }
+  $('timer').textContent = fmt(elapsed());
+  // ses dosyasi sistem kesintisinden sonra gerideyse kronometreye esitle
+  if (!track.paused && Math.abs(track.currentTime - el) > 1) { try { track.currentTime = el; } catch (e) {} }
 }
 function fmt(ms) { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return (h ? pad(h) + ':' : '') + pad(m) + ':' + pad(s % 60); }
-setInterval(logic, 100); // ekran gorunmese de calissin diye interval
+setInterval(logic, 100);
 
 /* ---------- Saat ---------- */
 function frame() {
