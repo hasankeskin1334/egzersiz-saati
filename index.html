@@ -17,7 +17,7 @@
   button { font-size: 3.6vmin; padding: 1.2vmin 2.6vmin; border-radius: 99px; border: 0; background: #26262d; color: #fff; }
   button.go { background: #0fae6e; } button.stop { background: #e11d48; }
   svg { width: 100%; height: 100%; }
-  #app { position: absolute; inset: 0; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 2.5vmin;
+  #app { overflow-x: hidden; position: absolute; inset: 0; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 2.5vmin;
     padding: env(safe-area-inset-top) max(2vw, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 5vmin) max(2vw, env(safe-area-inset-left)); }
 
   /* SOL: analog + dijital + planlanan bitis */
@@ -62,7 +62,8 @@
   #timerRow b { font-size: 5vmin; font-weight: 600; color: #ffd84d; }
 
   /* SAG: ayarlar */
-  #side { flex: none; display: flex; flex-direction: column; gap: .9vmin; max-height: 100%; overflow-y: auto; padding: 1vmin 0; }
+  #side { flex: none; display: flex; flex-direction: column; gap: .9vmin; max-height: 100%; overflow-y: auto; overflow-x: hidden; padding: 1vmin 0; max-width: 34vw; }
+  #side > * { max-width: 100%; }
   .adj { display: flex; align-items: center; justify-content: space-between; gap: 1vmin; font-size: 3vmin; }
   .adj span { opacity: .9; min-width: 24vmin; text-align: center; }
   .adj button { font-size: 3.6vmin; padding: .6vmin 2vmin; }
@@ -78,7 +79,7 @@
     button { font-size: 4.6vw; padding: 2vw 4.4vw; }
     .sv-head { font-size: 6vw; } .sv-head button { font-size: 4vw; padding: 1.6vw 3.6vw; } #svSummary { font-size: 4.2vw; } #svSummary b { font-size: 5vw; }
     #svBars { height: 50vw; } .bar { font-size: 3.2vw; } #svClear { font-size: 4vw; }
-    #side { width: 92vw; max-height: none; overflow: visible; }
+    #side { width: 92vw; max-width: 92vw; max-height: none; overflow: visible; }
     .adj { font-size: 4vw; } .adj span { min-width: 38vw; } .adj button { font-size: 5vw; padding: 1.2vw 3.6vw; }
     }
 </style>
@@ -151,8 +152,8 @@ function makeClock(container) {
   const hh = add('line', {x1: 0, y1: 6, x2: 0, y2: -48, stroke: '#ffffff', 'stroke-width': 5, 'stroke-linecap': 'round'});
   const mm = add('line', {x1: 0, y1: 8, x2: 0, y2: -72, stroke: '#ffffff', 'stroke-width': 3.5, 'stroke-linecap': 'round'});
   const ss = add('g', {});
-  add('line', {x1: 0, y1: 18, x2: 0, y2: -82, stroke: '#ff7a1a', 'stroke-width': 1.8, 'stroke-linecap': 'round'}, ss);
-  add('circle', {r: 3.5, fill: '#ff7a1a'}, ss);
+  add('line', {x1: 0, y1: 18, x2: 0, y2: -82, stroke: '#ff3b30', 'stroke-width': 1.8, 'stroke-linecap': 'round'}, ss);
+  add('circle', {r: 3.5, fill: '#ff3b30'}, ss);
   add('circle', {r: 1.6, fill: '#0c0c0e'});
   container.appendChild(svg);
   return {hh, mm, ss, ring};
