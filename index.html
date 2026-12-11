@@ -30,6 +30,8 @@
   #cd { font-size: 19vmin; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: #19f0a0; }
   #cd.rest { color: #35b6ff; } #cd.warn { color: #ff3d6e; } #cd.warnRest { color: #ffc21a; }
   #phase { font-size: 3.6vmin; opacity: .85; text-align: center; }
+  .adj.vol { flex-direction: column; align-items: stretch; gap: .4vmin; } .adj.vol span { min-width: 0; text-align: left; }
+  input[type=range] { width: 100%; accent-color: #19f0a0; }
   #audioWarn { display: none; background: #e11d48; border-radius: 99px; padding: .6vmin 2.4vmin; font-size: 3vmin; }
   #info { font-size: 4vmin; font-weight: 600; color: #ffd84d; }
   #btnRow { display: flex; gap: 2vmin; }
@@ -90,6 +92,7 @@
     <div class="adj"><button data-k="sets" data-d="-1">− 1</button><span>Set: <b id="v_sets"></b></span><button data-k="sets" data-d="1">+ 1</button></div>
     <div class="adj"><button data-k="moves" data-d="-1">− 1</button><span>Hareket: <b id="v_moves"></b></span><button data-k="moves" data-d="1">+ 1</button></div>
     <div class="adj"><button data-k="moveRest" data-d="-5">− 5</button><span>Hareket arası: <b id="v_moveRest"></b> sn</span><button data-k="moveRest" data-d="5">+ 5</button></div>
+    <div class="adj vol"><span>Ses düzeyi: <b id="v_vol">100</b>%</span><input type="range" id="volRange" min="10" max="100" step="5" value="100"></div>
     <button id="voiceBtn">Konuşma: kapalı</button>
     <button id="soundBtn" class="go">Ses: açık</button>
   </div>
@@ -138,14 +141,15 @@ function setRing(frac, color) {
    Antrenmanin TUM bipleri baslarken tek bir ses dosyasi olarak uretilir ve <audio> ile calinir.
    Boylece uygulama arka plana gecse, ekran degisse ya da kilitlense bile sesler calmaya devam eder. */
 const track = new Audio(); track.setAttribute('playsinline', ''); track.preload = 'auto';
-let soundOn = true, trackUrl = null;
+let soundOn = true, trackUrl = null, volume = 1;
+try { const v = parseFloat(localStorage.getItem('egz-vol')); if (v >= 0.1 && v <= 1) volume = v; } catch (e) {}
 const SR = 8000;
 const NOTES = [523, 587, 659, 698, 784, 880, 988, 1047, 1175, 1319]; // her set farkli nota
 function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} } // muzikle birlikte calsin
 function ensureAudio() { setSession(); }
 
 function addTone(d, ev) {
-  const off = 44, s0 = Math.floor(ev.t * SR), len = Math.floor(ev.dur * SR), vol = ev.vol || 0.85;
+  const off = 44, s0 = Math.floor(ev.t * SR), len = Math.floor(ev.dur * SR), vol = (ev.vol || 0.85) * volume;
   for (let i = 0; i < len; i++) {
     const idx = off + s0 + i; if (idx >= d.length) break;
     const tt = i / SR, ph = 2 * Math.PI * ev.f * tt;
@@ -203,6 +207,25 @@ try {
   }
 } catch (e) {}
 
+// Ses duzeyi: bipler dosyaya gomulu uretildigi icin birakinca dosya yeni duzeyle yeniden hazirlanir (iPhone sistem sesi ayri; bu uygulamanin kendi sesi)
+function showVol() { $('volRange').value = Math.round(volume * 100); $('v_vol').textContent = Math.round(volume * 100); }
+function rebuildTrack() {
+  if (!run) return; // bosta: sonraki Baslat yeni duzeyi kullanir
+  const el = elapsed() / 1000, b = buildEvents();
+  buildTrack(b.total, b.ev); track.muted = !soundOn;
+  track.addEventListener('loadedmetadata', function f() {
+    track.removeEventListener('loadedmetadata', f);
+    try { track.currentTime = Math.min(el, total); } catch (e) {}
+    if (!paused) track.play().catch(() => {});
+  });
+}
+$('volRange').addEventListener('input', e => {
+  volume = Math.max(0.1, Math.min(1, e.target.value / 100)); $('v_vol').textContent = Math.round(volume * 100);
+  try { localStorage.setItem('egz-vol', String(volume)); } catch (err) {}
+});
+$('volRange').addEventListener('change', rebuildTrack);
+showVol();
+
 $('soundBtn').onclick = () => {
   soundOn = !soundOn; track.muted = !soundOn;
   $('soundBtn').textContent = soundOn ? 'Ses: açık' : 'Ses: kapalı';
@@ -228,7 +251,7 @@ function speak(text) {
   try {
     pickVoice(); // ses listesi gec yuklenebilir (Chrome/Edge)
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'tr-TR'; if (trVoice) u.voice = trVoice; u.rate = 1; u.volume = 1;
+    u.lang = 'tr-TR'; if (trVoice) u.voice = trVoice; u.rate = 1; u.volume = Math.max(0.1, volume);
     u.pitch = voiceFemale ? 1.05 : 1.5; // kadin ses bulunamazsa tonu yukseltip kadina yaklastir
     u.onend = () => ensureAudio(false);
     speechSynthesis.speak(u);
