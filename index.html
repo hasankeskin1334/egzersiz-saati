@@ -173,8 +173,8 @@ try { track.volume = 0.5; nativeVol = Math.abs(track.volume - 0.5) < 0.01; track
 try { const v = parseFloat(localStorage.getItem('egz-vol')); if (v >= 0.1 && v <= 1) volume = v; } catch (e) {}
 const SR = 8000;
 const NOTES = [523, 587, 659, 698, 784, 880, 988, 1047, 1175, 1319]; // her set farkli nota
-// Konusma aciksa bipler yarisina iner: konusma (en fazla %100) bipten daha net duyulsun
-function bf() { return voiceOn ? 0.5 : 1; }
+// Konusma aciksa bipler %30'a iner: konusma (en fazla %100) bipten daha net duyulsun
+function bf() { return voiceOn ? 0.3 : 1; }
 function applyNative() { if (nativeVol) track.volume = Math.min(1, volume * bf()); }
 function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} } // muzikle birlikte calsin
 function ensureAudio() { setSession(); }
@@ -241,10 +241,10 @@ try {
 
 // Ses duzeyi: bipler dosyaya gomulu uretildigi icin birakinca dosya yeni duzeyle yeniden hazirlanir (iPhone sistem sesi ayri; bu uygulamanin kendi sesi)
 function showVol() { $('volRange').value = Math.round(volume * 100); $('v_vol').textContent = Math.round(volume * 100); }
-function rebuildTrack() {
-  if (!run || nativeVol) return;
+function rebuildTrack(force) {
+  if (!run || (nativeVol && force !== true)) return;
   const el = elapsed() / 1000, b = buildEvents();
-  buildTrack(b.total, b.ev); track.muted = !soundOn;
+  total = b.total; buildTrack(b.total, b.ev); track.muted = !soundOn;
   track.addEventListener('loadedmetadata', function f() {
     track.removeEventListener('loadedmetadata', f);
     try { track.currentTime = Math.min(el, total); } catch (e) {}
@@ -293,7 +293,7 @@ function speak(text) {
   try {
     pickVoice(); // ses listesi gec yuklenebilir (Chrome/Edge)
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'tr-TR'; if (trVoice) u.voice = trVoice; u.rate = 1; u.volume = Math.max(0.1, volume);
+    u.lang = 'tr-TR'; if (trVoice) u.voice = trVoice; u.rate = 0.95; u.volume = Math.min(1, Math.max(0.2, volume * 1.4)); // konusma en fazla %100: cubugun %72'sinden itibaren tam ses
     u.pitch = voiceFemale ? 1.05 : 1.5; // kadin ses bulunamazsa tonu yukseltip kadina yaklastir
     u.onend = () => ensureAudio(false);
     speechSynthesis.speak(u);
@@ -320,9 +320,12 @@ function showCfg() {
   try { localStorage.setItem('egz-cfg2', JSON.stringify(cfg)); } catch (e) {}
   if (!run) showIdle();
 }
+let cfgT = null;
 document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
-  if (run) return;
-  const k = b.dataset.k; cfg[k] = Math.max(MIN[k], cfg[k] + Number(b.dataset.d)); showCfg();
+  const k = b.dataset.k; cfg[k] = Math.max(MIN[k], cfg[k] + Number(b.dataset.d));
+  if (run && k === 'moves') cfg.moves = Math.max(cfg.moves, minMovesNow()); // icinde bulundugun hareketin altina inemez
+  showCfg();
+  if (run) { clearTimeout(cfgT); cfgT = setTimeout(applyCfgLive, 500); } // birkac kez basinca tek seferde uygula
 });
 
 /* ---------- Program: hareketler x setler ---------- */
@@ -343,6 +346,44 @@ function buildSegs() {
     }
   }
   return out;
+}
+
+/* Antrenman surerken ayar degisirse: su anki bolum oldugu gibi kalir, SONRAKI bolumler yeni ayarla yeniden kurulur */
+function genTail(m, s) {
+  const out = [];
+  while (m <= cfg.moves) {
+    for (; s <= cfg.sets; s++) {
+      const lastSet = s === cfg.sets, lastMove = m === cfg.moves;
+      out.push({type: 'work', dur: cfg.work, m, s, lastSet});
+      if (lastSet && lastMove) return out;
+      out.push(lastSet ? {type: 'moveRest', dur: cfg.moveRest, m, s} : {type: 'rest', dur: cfg.rest, m, s});
+    }
+    m++; s = 1;
+  }
+  return out;
+}
+function minMovesNow() {
+  const g = segs[Math.max(0, si)]; if (!g) return 1;
+  return g.type === 'moveRest' ? g.m + 1 : g.m;
+}
+function applyCfgLive() {
+  if (!run) return;
+  const idx = Math.max(0, si), g = segs[idx]; if (!g) return;
+  let tail;
+  if (g.type === 'work') {
+    g.lastSet = g.s >= cfg.sets; tail = [];
+    if (!(g.lastSet && g.m >= cfg.moves)) {
+      tail.push(g.lastSet ? {type: 'moveRest', dur: cfg.moveRest, m: g.m, s: g.s} : {type: 'rest', dur: cfg.rest, m: g.m, s: g.s});
+      tail = tail.concat(g.lastSet ? genTail(g.m + 1, 1) : genTail(g.m, g.s + 1));
+    }
+  } else if (g.type === 'rest') tail = g.s >= cfg.sets ? genTail(g.m + 1, 1) : genTail(g.m, g.s + 1);
+  else tail = genTail(g.m + 1, 1);
+  segs = segs.slice(0, idx + 1).concat(tail);
+  starts = []; let t = 0; segs.forEach(x => { starts.push(t); t += x.dur; });
+  total = t;
+  rebuildTrack(true);            // ses dosyasi yeni plana gore yenilenir, kaldigi yerden devam eder
+  if (!paused) setEndFromRemaining();
+  logic();
 }
 
 function enterSeg(g, fresh) {
