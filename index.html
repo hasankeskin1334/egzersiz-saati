@@ -141,15 +141,16 @@ function setRing(frac, color) {
    Antrenmanin TUM bipleri baslarken tek bir ses dosyasi olarak uretilir ve <audio> ile calinir.
    Boylece uygulama arka plana gecse, ekran degisse ya da kilitlense bile sesler calmaya devam eder. */
 const track = new Audio(); track.setAttribute('playsinline', ''); track.preload = 'auto';
-let soundOn = true, trackUrl = null, volume = 1;
+let soundOn = true, trackUrl = null, volume = 1, nativeVol = false;
+try { track.volume = 0.5; nativeVol = Math.abs(track.volume - 0.5) < 0.01; track.volume = 1; } catch (e) {} // bilgisayar/Android: aninda; iPhone: degil
 try { const v = parseFloat(localStorage.getItem('egz-vol')); if (v >= 0.1 && v <= 1) volume = v; } catch (e) {}
 const SR = 8000;
 const NOTES = [523, 587, 659, 698, 784, 880, 988, 1047, 1175, 1319]; // her set farkli nota
 function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} } // muzikle birlikte calsin
 function ensureAudio() { setSession(); }
 
-function addTone(d, ev) {
-  const off = 44, s0 = Math.floor(ev.t * SR), len = Math.floor(ev.dur * SR), vol = (ev.vol || 0.85) * volume;
+function addTone(d, ev, gain) {
+  const off = 44, s0 = Math.floor(ev.t * SR), len = Math.floor(ev.dur * SR), vol = (ev.vol || 0.85) * gain;
   for (let i = 0; i < len; i++) {
     const idx = off + s0 + i; if (idx >= d.length) break;
     const tt = i / SR, ph = 2 * Math.PI * ev.f * tt;
@@ -180,7 +181,8 @@ function buildTrack(totalSec, ev) {
   w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
   dv.setUint32(24, SR, true); dv.setUint32(28, SR, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
   d.fill(128, 44);
-  ev.forEach(e => addTone(d, e));
+  const gain = nativeVol ? 1 : volume; // iPhone'da medya ses duzeyi koda kapali: ses dosyanin icine gomulur
+  ev.forEach(e => addTone(d, e, gain));
   if (trackUrl) URL.revokeObjectURL(trackUrl);
   trackUrl = URL.createObjectURL(new Blob([d], {type: 'audio/wav'}));
   track.src = trackUrl;
@@ -210,7 +212,7 @@ try {
 // Ses duzeyi: bipler dosyaya gomulu uretildigi icin birakinca dosya yeni duzeyle yeniden hazirlanir (iPhone sistem sesi ayri; bu uygulamanin kendi sesi)
 function showVol() { $('volRange').value = Math.round(volume * 100); $('v_vol').textContent = Math.round(volume * 100); }
 function rebuildTrack() {
-  if (!run) return; // bosta: sonraki Baslat yeni duzeyi kullanir
+  if (!run || nativeVol) return;
   const el = elapsed() / 1000, b = buildEvents();
   buildTrack(b.total, b.ev); track.muted = !soundOn;
   track.addEventListener('loadedmetadata', function f() {
@@ -219,11 +221,21 @@ function rebuildTrack() {
     if (!paused) track.play().catch(() => {});
   });
 }
+let volT = null, prevT = null;
+function previewBeep() { // bostayken yeni ses duzeyini hemen duyur
+  const n = Math.ceil(0.3 * SR), d = new Uint8Array(44 + n), dv = new DataView(d.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) d[o + i] = t.charCodeAt(i); };
+  w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, SR, true); dv.setUint32(28, SR, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
+  d.fill(128, 44); addTone(d, {t: 0, f: 880, dur: 0.2}, volume);
+  const a = new Audio(URL.createObjectURL(new Blob([d], {type: 'audio/wav'}))); a.play().catch(() => {});
+}
 $('volRange').addEventListener('input', e => {
   volume = Math.max(0.1, Math.min(1, e.target.value / 100)); $('v_vol').textContent = Math.round(volume * 100);
   try { localStorage.setItem('egz-vol', String(volume)); } catch (err) {}
+  if (nativeVol) track.volume = volume;                       // aninda
+  else if (run) { clearTimeout(volT); volT = setTimeout(rebuildTrack, 120); } // iPhone: kisa beklemeyle dosya yenilenir
+  if (!run) { clearTimeout(prevT); prevT = setTimeout(previewBeep, 120); }
 });
-$('volRange').addEventListener('change', rebuildTrack);
 showVol();
 
 $('soundBtn').onclick = () => {
@@ -311,7 +323,7 @@ function enterSeg(g, fresh) {
   else { $('phase').textContent = 'Hareket arası — sonraki hareket'; $('setNow').textContent = 0; }
   let d = 0; for (let j = 0; j < si; j++) if (segs[j].lastSet) d++;
   setDone(d);
-  if (fresh) setTimeout(() => announce(g), 700);
+  if (fresh) setTimeout(() => { if (run && !paused && segs[si] === g) announce(g); }, 700);
 }
 function showIdle() {
   $('cd').className = ''; $('cd').textContent = cfg.work; $('phase').textContent = 'Hazır';
@@ -336,11 +348,11 @@ $('startBtn').onclick = () => {
   if (!run) {
     segs = buildSegs(); starts = []; let t = 0; segs.forEach(g => { starts.push(t); t += g.dur; });
     const b = buildEvents(); total = b.total; buildTrack(total, b.ev);
-    track.muted = !soundOn; track.currentTime = 0; track.play().catch(() => {});
+    track.muted = !soundOn; if (nativeVol) track.volume = volume; track.currentTime = 0; track.play().catch(() => {});
     run = true; paused = false; baseMs = 0; runStart = Date.now(); si = -1; lastShown = -1; setDone(0);
     setEndFromRemaining();
   } else if (!paused) {
-    baseMs = elapsed(); paused = true; track.pause();
+    baseMs = elapsed(); paused = true; track.pause(); try { speechSynthesis.cancel(); } catch (e) {}
     $('endLbl').textContent = 'Duraklatıldı'; $('endTime').textContent = '--:--';
   } else {
     paused = false; runStart = Date.now(); lastShown = -1;
@@ -362,7 +374,7 @@ function announce(g) {
 function finish() {
   run = false; si = -1; setRing(null); setDone(cfg.moves);
   $('cd').className = ''; $('cd').textContent = 'Bitti'; $('phase').textContent = 'Egzersiz bitti';
-  setBtn(); setTimeout(() => speak('Egzersiz bitti'), 1700); // bitis bipleri ses dosyasinda zaten var
+  setBtn(); setTimeout(() => { if (!run) speak('Egzersiz bitti'); }, 1700); // bitis bipleri ses dosyasinda zaten var
 }
 function logic() {
   if (!run || paused) return;
