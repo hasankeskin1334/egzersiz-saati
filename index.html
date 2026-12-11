@@ -32,6 +32,21 @@
   #phase { font-size: 3.6vmin; opacity: .85; text-align: center; }
   .adj.vol { flex-direction: column; align-items: stretch; gap: .4vmin; } .adj.vol span { min-width: 0; text-align: left; }
   input[type=range] { width: 100%; accent-color: #19f0a0; }
+  [hidden] { display: none !important; }
+  #statsView { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.96); overflow: auto;
+    padding: max(env(safe-area-inset-top), 3vmin) max(env(safe-area-inset-right), 4vmin) 5vmin max(env(safe-area-inset-left), 4vmin); }
+  .sv-box { max-width: 900px; margin: 0 auto; }
+  .sv-head { display: flex; justify-content: space-between; align-items: center; gap: 2vmin; flex-wrap: wrap; font-size: 5vmin; margin-bottom: 2vmin; }
+  .sv-head button { font-size: 3.2vmin; padding: .8vmin 2.2vmin; }
+  #svSummary { display: flex; flex-wrap: wrap; gap: 2vmin 4vmin; font-size: 3.6vmin; color: #ffd84d; margin-bottom: 3vmin; }
+  #svSummary b { color: #fff; font-size: 4.4vmin; }
+  #svBars { display: flex; align-items: flex-end; gap: .8vmin; height: 36vmin; border-bottom: 1px solid #3a3a42; padding-top: 4vmin; }
+  .bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; font-size: 2.6vmin; }
+  .bar .n { color: #19f0a0; font-weight: 700; min-height: 3.2vmin; }
+  .bar .f { width: 70%; background: #19f0a0; border-radius: .8vmin .8vmin 0 0; min-height: 2px; }
+  .bar .f.zero { background: #26262d; }
+  .bar .l { margin-top: .8vmin; color: #b9bdc9; }
+  #svClear { margin-top: 3vmin; font-size: 3vmin; }
   #audioWarn { display: none; background: #e11d48; border-radius: 99px; padding: .6vmin 2.4vmin; font-size: 3vmin; }
   #info { font-size: 4vmin; font-weight: 600; color: #ffd84d; }
   #btnRow { display: flex; gap: 2vmin; }
@@ -61,6 +76,8 @@
     #stats .side.small b { font-size: 10vw; }
     #stats .side { min-width: 18vw; } #timerRow small { font-size: 4vw; } #timerRow b { font-size: 6.4vw; }
     button { font-size: 4.6vw; padding: 2vw 4.4vw; }
+    .sv-head { font-size: 6vw; } .sv-head button { font-size: 4vw; padding: 1.6vw 3.6vw; } #svSummary { font-size: 4.2vw; } #svSummary b { font-size: 5vw; }
+    #svBars { height: 50vw; } .bar { font-size: 3.2vw; } #svClear { font-size: 4vw; }
     #side { width: 92vw; max-height: none; overflow: visible; }
     .adj { font-size: 4vw; } .adj span { min-width: 38vw; } .adj button { font-size: 5vw; padding: 1.2vw 3.6vw; }
     }
@@ -93,11 +110,21 @@
     <div class="adj"><button data-k="moves" data-d="-1">− 1</button><span>Hareket: <b id="v_moves"></b></span><button data-k="moves" data-d="1">+ 1</button></div>
     <div class="adj"><button data-k="moveRest" data-d="-5">− 5</button><span>Hareket arası: <b id="v_moveRest"></b> sn</span><button data-k="moveRest" data-d="5">+ 5</button></div>
     <div class="adj vol"><span>Ses düzeyi: <b id="v_vol">100</b>%</span><input type="range" id="volRange" min="10" max="100" step="5" value="100"></div>
+    <button id="statsBtn">İstatistik</button>
     <button id="voiceBtn">Konuşma: kapalı</button>
     <button id="soundBtn" class="go">Ses: açık</button>
   </div>
 </div>
 
+<div id="statsView" hidden>
+  <div class="sv-box">
+    <div class="sv-head"><b>İstatistik</b>
+      <span><button id="rng7" class="go">7 gün</button> <button id="rng30">30 gün</button> <button id="svClose">Kapat</button></span></div>
+    <div id="svSummary"></div>
+    <div id="svBars"></div>
+    <button id="svClear">Geçmişi sil</button>
+  </div>
+</div>
 <script>
 const NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
@@ -146,6 +173,9 @@ try { track.volume = 0.5; nativeVol = Math.abs(track.volume - 0.5) < 0.01; track
 try { const v = parseFloat(localStorage.getItem('egz-vol')); if (v >= 0.1 && v <= 1) volume = v; } catch (e) {}
 const SR = 8000;
 const NOTES = [523, 587, 659, 698, 784, 880, 988, 1047, 1175, 1319]; // her set farkli nota
+// Konusma aciksa bipler yarisina iner: konusma (en fazla %100) bipten daha net duyulsun
+function bf() { return voiceOn ? 0.5 : 1; }
+function applyNative() { if (nativeVol) track.volume = Math.min(1, volume * bf()); }
 function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {} } // muzikle birlikte calsin
 function ensureAudio() { setSession(); }
 
@@ -181,7 +211,7 @@ function buildTrack(totalSec, ev) {
   w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
   dv.setUint32(24, SR, true); dv.setUint32(28, SR, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
   d.fill(128, 44);
-  const gain = nativeVol ? 1 : volume; // iPhone'da medya ses duzeyi koda kapali: ses dosyanin icine gomulur
+  const gain = nativeVol ? 1 : volume * bf(); // iPhone'da medya ses duzeyi koda kapali: ses dosyanin icine gomulur
   ev.forEach(e => addTone(d, e, gain));
   if (trackUrl) URL.revokeObjectURL(trackUrl);
   trackUrl = URL.createObjectURL(new Blob([d], {type: 'audio/wav'}));
@@ -226,13 +256,13 @@ function previewBeep() { // bostayken yeni ses duzeyini hemen duyur
   const n = Math.ceil(0.3 * SR), d = new Uint8Array(44 + n), dv = new DataView(d.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) d[o + i] = t.charCodeAt(i); };
   w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
   dv.setUint32(24, SR, true); dv.setUint32(28, SR, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
-  d.fill(128, 44); addTone(d, {t: 0, f: 880, dur: 0.2}, volume);
+  d.fill(128, 44); addTone(d, {t: 0, f: 880, dur: 0.2}, volume * bf());
   const a = new Audio(URL.createObjectURL(new Blob([d], {type: 'audio/wav'}))); a.play().catch(() => {});
 }
 $('volRange').addEventListener('input', e => {
   volume = Math.max(0.1, Math.min(1, e.target.value / 100)); $('v_vol').textContent = Math.round(volume * 100);
   try { localStorage.setItem('egz-vol', String(volume)); } catch (err) {}
-  if (nativeVol) track.volume = volume;                       // aninda
+  if (nativeVol) applyNative();                               // aninda
   else if (run) { clearTimeout(volT); volT = setTimeout(rebuildTrack, 120); } // iPhone: kisa beklemeyle dosya yenilenir
   if (!run) { clearTimeout(prevT); prevT = setTimeout(previewBeep, 120); }
 });
@@ -274,7 +304,7 @@ function showVoiceBtn() {
   $('voiceBtn').className = voiceOn ? 'go' : '';
 }
 $('voiceBtn').onclick = () => {
-  voiceOn = !voiceOn; showVoiceBtn();
+  voiceOn = !voiceOn; showVoiceBtn(); applyNative(); if (!nativeVol) rebuildTrack();
   try { localStorage.setItem('egz-voice', voiceOn ? '1' : '0'); } catch (e) {}
   if (voiceOn) { pickVoice(); speak('Konuşma açık'); }
 };
@@ -348,7 +378,7 @@ $('startBtn').onclick = () => {
   if (!run) {
     segs = buildSegs(); starts = []; let t = 0; segs.forEach(g => { starts.push(t); t += g.dur; });
     const b = buildEvents(); total = b.total; buildTrack(total, b.ev);
-    track.muted = !soundOn; if (nativeVol) track.volume = volume; track.currentTime = 0; track.play().catch(() => {});
+    track.muted = !soundOn; applyNative(); track.currentTime = 0; track.play().catch(() => {});
     run = true; paused = false; baseMs = 0; runStart = Date.now(); si = -1; lastShown = -1; setDone(0);
     setEndFromRemaining();
   } else if (!paused) {
@@ -362,9 +392,44 @@ $('startBtn').onclick = () => {
   setBtn(); logic();
 };
 $('resetBtn').onclick = () => {
+  if (run) logWorkout(false); // yarim kalan antrenmanda yapilan setler de kaydedilir
   run = false; paused = false; si = -1; setBtn(); showIdle(); setDone(0); clearEnd(); track.pause();
   try { speechSynthesis.cancel(); } catch (e) {}
 };
+
+/* ---------- Istatistik: tarayicida (telefonda) saklanir ---------- */
+function logWorkout(full) {
+  if (!segs.length) return;
+  const el = full ? total : elapsed() / 1000;
+  let sets = 0, moves = 0;
+  segs.forEach((g, i) => { if (g.type === 'work' && starts[i] + g.dur <= el + 0.01) { sets++; if (g.lastSet) moves++; } });
+  if (el < 10 || sets === 0) return;
+  try {
+    const a = JSON.parse(localStorage.getItem('egz-log') || '[]');
+    a.push({t: Date.now(), sets, moves, sec: Math.round(el), full: !!full});
+    localStorage.setItem('egz-log', JSON.stringify(a.slice(-500)));
+  } catch (e) {}
+}
+let rng = 7;
+function renderStats() {
+  let a = []; try { a = JSON.parse(localStorage.getItem('egz-log') || '[]'); } catch (e) {}
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const days = [];
+  for (let i = rng - 1; i >= 0; i--) { const d = new Date(today); d.setDate(d.getDate() - i); days.push({d, k: d.toDateString(), sets: 0, moves: 0, sec: 0, n: 0}); }
+  a.forEach(r => { const x = days.find(y => y.k === new Date(r.t).toDateString()); if (x) { x.sets += r.sets; x.moves += r.moves; x.sec += r.sec; x.n++; } });
+  const T = days.reduce((o, x) => ({n: o.n + x.n, sets: o.sets + x.sets, moves: o.moves + x.moves, sec: o.sec + x.sec}), {n: 0, sets: 0, moves: 0, sec: 0});
+  const hh = Math.floor(T.sec / 3600), mm = Math.round((T.sec % 3600) / 60);
+  $('svSummary').innerHTML = '<span>Antrenman <b>' + T.n + '</b></span><span>Set <b>' + T.sets + '</b></span><span>Hareket <b>' + T.moves + '</b></span><span>Süre <b>' + (hh ? hh + ' sa ' : '') + mm + ' dk</b></span>';
+  const max = Math.max(1, ...days.map(x => x.sets));
+  $('svBars').innerHTML = days.map(x => '<div class="bar"><span class="n">' + (x.sets || '') + '</span><div class="f' + (x.sets ? '' : ' zero') + '" style="height:' + (x.sets ? Math.max(4, x.sets / max * 80) : 1) + '%"></div><span class="l">' +
+    (rng === 7 ? x.d.toLocaleDateString('tr-TR', {weekday: 'short'}) : x.d.getDate()) + '</span></div>').join('');
+  $('rng7').className = rng === 7 ? 'go' : ''; $('rng30').className = rng === 30 ? 'go' : '';
+}
+$('statsBtn').onclick = () => { renderStats(); $('statsView').hidden = false; };
+$('svClose').onclick = () => { $('statsView').hidden = true; };
+$('rng7').onclick = () => { rng = 7; renderStats(); };
+$('rng30').onclick = () => { rng = 30; renderStats(); };
+$('svClear').onclick = () => { if (confirm('Tüm geçmiş silinsin mi?')) { try { localStorage.removeItem('egz-log'); } catch (e) {} renderStats(); } };
 
 function announce(g) {
   if (g.type === 'work') speak(g.s === 1 ? 'Hareket ' + g.m + '. Set 1' : 'Set ' + g.s);
@@ -372,6 +437,7 @@ function announce(g) {
   else speak('Mola');
 }
 function finish() {
+  logWorkout(true);
   run = false; si = -1; setRing(null); setDone(cfg.moves);
   $('cd').className = ''; $('cd').textContent = 'Bitti'; $('phase').textContent = 'Egzersiz bitti';
   setBtn(); setTimeout(() => { if (!run) speak('Egzersiz bitti'); }, 1700); // bitis bipleri ses dosyasinda zaten var
